@@ -32,6 +32,9 @@
 #include "perf_panel.h"
 
 extern "C" void dirt2_ps5_place_frame_thread();
+#ifdef DIRT2_PGO_RECORD
+extern "C" void dirt2_pgo_start();  // ps5/pgo_record.cpp
+#endif
 
 namespace {
 
@@ -242,6 +245,10 @@ extern "C" void dirt2_ps5_dxvk_stats(const uint64_t* values, int count) {
 extern "C" void dirt2_ps5_perf_frame(double present_ms, const uint64_t* ext) {
     dirt2_ps5_place_frame_thread();  // its own core (runtime/src/profiler_ps5.cpp)
     pp_frame();  // the performance panel (L3+R3)
+#ifdef DIRT2_PGO_RECORD
+    static const bool recording = (dirt2_pgo_start(), true);
+    (void)recording;
+#endif
     static bool started = false;
     static Snap prev, cur, window_start;
     static std::vector<double> frames;

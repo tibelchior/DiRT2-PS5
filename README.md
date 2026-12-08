@@ -69,9 +69,21 @@ Optional switch files, empty files or one-line files in the `data/` folder:
 | `fpscap` | frame cap, the number inside the file (for example `30`) |
 | `output` | output height: `1080`, `1440` or `2160` |
 | `bench` | log extra frame-time detail |
-| `nocomcache` | turn off the Direct3D pointer cache (on by default; for comparing speed) |
+| `nocomcache` | look every Direct3D object up through the locked table, as before (for comparing speed) |
 | `sharedcore` | let all threads share all CPUs (by default the frame thread has a core to itself; for comparing speed) |
 | `profile` | write a CPU profile to the log; read it with `tools/profile-report.sh dirt2.log` |
+
+## Faster build from a recording (profile-guided optimisation)
+
+After `./build.sh` has run once, the compiler can optimise from a recording of real play.
+
+1. `tools/pgo.sh record` builds a recording title in `dist/pgo-record/`. Copy its `eboot.bin` to
+   the console and race for a few minutes. It runs slower than usual, and every 30 seconds
+   writes `data/dirt2.profraw` (the log says `pgo: write N done`).
+2. Copy `data/dirt2.profraw` back and run `tools/pgo.sh use dirt2.profraw`. It rebuilds
+   `dist/` using the recording.
+
+Record again after changing the sources: changed functions are built without the recording.
 
 ## Known limits
 

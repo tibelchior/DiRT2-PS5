@@ -1,0 +1,92 @@
+diff --git a/shims/kernel32/sync.cpp b/shims/kernel32/sync.cpp
+index 0a543ab..2ee7d0e 100644
+--- a/shims/kernel32/sync.cpp
++++ b/shims/kernel32/sync.cpp
+@@ -38,13 +38,18 @@ struct Waitable : KObject {
+     }
+     virtual bool signaled(uint32_t tid) const = 0;
+     virtual void acquire(uint32_t tid) {}
++    // True when the object is certainly not signaled. Readable without g_wmu, so that a poll
++    // that finds nothing to take never touches the lock every wait and signal shares.
++    virtual bool idle() const { return false; }
+     virtual Clock::time_point deadline() const { return Clock::time_point::max(); }
+ };
+ 
+ struct Event : Waitable {
+     Event(bool m, bool s) : Waitable(Kind::Event), manual(m), set(s) {}
+-    bool manual, set;
++    bool manual;
++    std::atomic<bool> set;  // written under g_wmu
+     bool signaled(uint32_t) const override { return set; }
++    bool idle() const override { return !set; }
+     void acquire(uint32_t) override {
+         if (!manual) set = false;
+     }
+@@ -62,8 +67,10 @@ struct Mutex : Waitable {
+ 
+ struct Semaphore : Waitable {
+     Semaphore(int32_t c, int32_t m) : Waitable(Kind::Semaphore), count(c), max(m) {}
+-    int32_t count, max;
++    std::atomic<int32_t> count;  // written under g_wmu
++    int32_t max;
+     bool signaled(uint32_t) const override { return count > 0; }
++    bool idle() const override { return count <= 0; }
+     void acquire(uint32_t) override { --count; }
+ };
+ 
+@@ -101,8 +108,15 @@ uint32_t wait_handles(const std::vector<uint32_t>& hs, bool all, uint32_t timeou
+         }
+         objs.push_back(std::move(w));
+     }
++    if (timeout_ms == 0) {
++        size_t idle = 0;
++        for (auto& o : objs) idle += o->idle();
++        if (all ? idle > 0 : idle > 0 && idle == objs.size()) return WAIT_TIMEOUT;
++    }
+     const uint32_t tid = rt::current_thread_id();
+-    const auto end = timeout_ms == INFINITE ? Clock::time_point::max() : Clock::now() + std::chrono::milliseconds(timeout_ms);
++    // The clock is a system call on the console: read it only for a wait that can time out.
++    const bool timed = timeout_ms != 0 && timeout_ms != INFINITE;
++    const auto end = timed ? Clock::now() + std::chrono::milliseconds(timeout_ms) : Clock::time_point::max();
+     Waiter self;
+     std::unique_lock lk(g_wmu);
+     bool registered = false;
+@@ -132,7 +146,7 @@ uint32_t wait_handles(const std::vector<uint32_t>& hs, bool all, uint32_t timeou
+         }
+         auto wake = end;
+         for (auto& o : objs) wake = std::min(wake, o->deadline());
+-        if (timeout_ms == 0 || Clock::now() >= end) return WAIT_TIMEOUT;
++        if (timeout_ms == 0 || (timed && Clock::now() >= end)) return WAIT_TIMEOUT;
+         if (!registered) {
+             for (auto& o : objs) o->waiters.push_back(&self);
+             registered = true;
+@@ -274,7 +288,10 @@ bool log_waits() {
+ }
+ 
+ STDCALL(kernel32, WaitForSingleObject, 2) {
+-    const auto t0 = Clock::now();
++    // The game's workers poll constantly: answer "not yet" without the lock or the heap.
++    if (a[1] == 0)
++        if (auto w = handle_as<Waitable>(a[0]); w && w->idle()) return WAIT_TIMEOUT;
++    const auto t0 = log_waits() ? Clock::now() : Clock::time_point{};
+     const uint32_t r = wait_handles({a[0]}, false, a[1]);
+     if (log_waits()) {
+         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
+@@ -287,7 +304,7 @@ STDCALL(kernel32, WaitForSingleObject, 2) {
+ STDCALL(kernel32, WaitForMultipleObjects, 4) {
+     std::vector<uint32_t> hs;
+     for (uint32_t i = 0; i < a[0] && i < 64; ++i) hs.push_back(rd32(a[1] + 4 * i));
+-    const auto t0 = Clock::now();
++    const auto t0 = log_waits() ? Clock::now() : Clock::time_point{};
+     const uint32_t r = wait_handles(hs, a[2] != 0, a[3]);
+     if (log_waits()) {
+         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
+@@ -330,7 +347,7 @@ STDCALL(kernel32, ReleaseSemaphore, 3) {
+     const uint32_t n = a[1], prev_out = a[2];
+     return modify<Semaphore>(a[0], [n, prev_out](Semaphore& s) {
+         if (s.count + int32_t(n) > s.max) return 0u;
+-        if (prev_out) wr32(prev_out, uint32_t(s.count));
++        if (prev_out) wr32(prev_out, uint32_t(s.count.load()));
+         s.count += int32_t(n);
+         return 1u;
+     });

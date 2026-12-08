@@ -118,3 +118,26 @@ for tid, t in sorted(threads.items(), key=lambda kv: -code_share(kv[1])):
     for (kind, name), pct in sorted(t["blocks"].items(), key=lambda kv: -kv[1])[:18]:
         print("    %5.1f%%  %-4s  %s" % (pct, kind, name[:90]))
     print()
+
+# Who is waiting: the callers of the waiting samples, from the frame pointers ("prof-from:" lines).
+chains = defaultdict(float)
+busiest, keep = [], True
+for l in lines:
+    c = re.search(r"\] cpu: .*busiest: tid \d+\([^)]*\) (\d+)%", l)
+    if c:
+        keep = float(c.group(1)) >= min_busy
+        if keep:
+            busiest = [int(i) for i in re.findall(r"tid (\d+)\(", l)]
+        continue
+    m = re.search(r"prof-from: tid (\d+)\s+([\d.]+)% (.*)", l)
+    if m and keep:
+        # a return address points after its call: one byte back is inside the caller
+        callers = tuple(name_of(int(a, 16) - slide - 1)[:60] for a in m.group(3).split() if int(a, 16))
+        chains[(int(m.group(1)), callers)] += float(m.group(2)) / reports
+for tid in busiest[:6]:
+    own = sorted((kv for kv in chains.items() if kv[0][0] == tid), key=lambda kv: -kv[1])[:6]
+    if own:
+        print("thread %d waits (share of its samples, nearest caller first):" % tid)
+        for (_, callers), pct in own:
+            print("    %5.1f%%  %s" % (pct, "\n            <- ".join(callers) or "(no caller in the title)"))
+        print()

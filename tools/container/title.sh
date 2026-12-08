@@ -19,12 +19,15 @@ else
 fi
 
 bash "$(dirname "$0")/sdk-patch.sh"
+# A profile-guided build starts its objects over: they depend on the profile, not only on the sources.
+[ -z "${PGO:-}" ] || rm -rf "$OUT/ps5-obj" "$OUT/ps5-dxvk"
+DIST=${DIST:-/work/dist}
 log "libraries"
 bash build_ps5_deps.sh
 log "DXVK"
 bash build_ps5_dxvk.sh all
 log "game and title"
 bash build_headless.sh --title
-rm -rf "/work/dist/$TITLE_ID" && mkdir -p /work/dist
-cp -R "$OUT/title/$TITLE_ID" /work/dist/
-echo "title: /work/dist/$TITLE_ID"
+rm -rf "$DIST/$TITLE_ID" && mkdir -p "$DIST"
+cp -R "$OUT/title/$TITLE_ID" "$DIST/"
+echo "title: $DIST/$TITLE_ID"

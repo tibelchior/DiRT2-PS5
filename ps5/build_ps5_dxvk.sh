@@ -34,6 +34,9 @@ if [ ! -d "$SRC" ]; then
     echo "$PATCHES" > "$SRC/.ps5-patches"
 fi
 
+source "$ROOT/ps5-spike/pgo_flags.sh"
+PGO_ARGS=
+for f in $PGO_CFLAGS; do PGO_ARGS="$PGO_ARGS, '$f'"; done
 CROSS=$OUTROOT/ps5-dxvk/ps5.cross
 mkdir -p "$OUTROOT/ps5-dxvk"
 cat > "$CROSS.new" <<EOF
@@ -45,8 +48,8 @@ strip = '$PS5_PAYLOAD_SDK/bin/prospero-strip'
 pkg-config = 'pkg-config'
 
 [built-in options]
-c_args = ['-I$OUTROOT/ps5-deps/include']
-cpp_args = ['-I$OUTROOT/ps5-deps/include']
+c_args = ['-I$OUTROOT/ps5-deps/include'$PGO_ARGS]
+cpp_args = ['-I$OUTROOT/ps5-deps/include'$PGO_ARGS]
 
 [properties]
 needs_exe_wrapper = true
