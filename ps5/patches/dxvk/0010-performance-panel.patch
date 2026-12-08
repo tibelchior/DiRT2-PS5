@@ -1,0 +1,22 @@
+--- a/src/dxvk/dxvk_swapchain_blitter.cpp	2026-12-08 21:14:09
++++ b/src/dxvk/dxvk_swapchain_blitter.cpp	2026-12-08 21:14:09
+@@ -11,6 +11,7 @@
+ // The title's graphics menu row (platform/ps5/ps5_platform.cpp): the statistics are shown or not.
+ extern "C" bool dirt2_ps5_hud_enabled();
+ extern "C" bool dirt2_ps5_keyboard_active();
++extern "C" void dirt2_ps5_panel_present(uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+ 
+ namespace dxvk {
+   
+@@ -64,6 +65,11 @@
+         srcView->image()->info().extent.width,
+         srcView->image()->info().extent.height };
+     }
++
++    // The title's performance panel: GPU idle time so far and this frame's sizes
++    dirt2_ps5_panel_present(m_device->getStatCounters().getCtr(DxvkStatCounter::GpuIdleTicks),
++      srcRect.extent.width, srcRect.extent.height, dstRect.extent.width, dstRect.extent.height,
++      dstView->image()->info().extent.height);
+ 
+     if (m_gammaBuffer)
+       uploadGammaImage(ctx);

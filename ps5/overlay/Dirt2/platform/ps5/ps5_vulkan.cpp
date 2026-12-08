@@ -15,6 +15,10 @@
 #include <filesystem>
 #include <string>
 
+// The performance panel (L3+R3) is drawn over DXVK's swapchain by a hook around the present.
+#define PERF_PANEL_IMPLEMENTATION
+#include "perf_panel.h"
+
 #include "recomp/host.h"
 
 extern "C" {
@@ -24,7 +28,13 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance in
 
 // What DXVK's loader-less build calls (the Switch port's vulkan_loader.cpp).
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char* name) {
-    return vk_icdGetInstanceProcAddr(instance, name);
+    static const bool hooked = [] {
+        pp_hook_install(vk_icdGetInstanceProcAddr, 0);  // 0: the game's Present counts the frames
+        pp_set_note("CPU game / GPU DXVK busy");
+        return true;
+    }();
+    (void)hooked;
+    return pp_hook_lookup(instance, name);
 }
 
 bool dirt2_ps5_vk_load_library(const char*) { return true; }
@@ -143,3 +153,29 @@ bool dirt2_ps5_vk_create_surface(void* window, VkInstance instance, const VkAllo
 }
 
 }  // extern "C"
+
+// Once per frame of the game, on the thread that presents it: the panel's CPU time and frame time.
+extern "C" void dirt2_ps5_panel_frame() { pp_frame(); }
+
+// From DXVK's swapchain blitter, once per present (patches/dxvk): the time its GPU queue has been idle so far,
+// in microseconds, the picture the game rendered, the size it is shown at and the display's height.
+extern "C" void dirt2_ps5_panel_present(uint64_t idle_us, uint32_t render_w, uint32_t render_h, uint32_t shown_w,
+                                        uint32_t shown_h, uint32_t display_h) {
+    static double last_ms = 0;
+    static uint64_t last_idle = 0;
+    const double now = pp_now_ms();
+    if (last_ms > 0 && idle_us >= last_idle) {
+        const double busy = (now - last_ms) - double(idle_us - last_idle) / 1000.0;
+        pp_gpu_ms(busy > 0 ? busy : 0);  // the part of the frame in which the GPU had work
+    }
+    last_ms = now;
+    last_idle = idle_us;
+    if (pp_visible() && shown_h) {
+        char video[64], shape[16];
+        const double r = double(shown_w) / double(shown_h);
+        if (r > 1.75 && r < 1.81) std::snprintf(shape, sizeof shape, "16:9");
+        else std::snprintf(shape, sizeof shape, "%.2f:1", r);
+        std::snprintf(video, sizeof video, "DXVK %ux%u %s on %up", render_w, render_h, shape, display_h);
+        pp_set_video(video);
+    }
+}

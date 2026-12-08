@@ -216,7 +216,67 @@ void* run(void*) {
 
 }  // namespace
 
+// ---- which CPUs the title's threads run on -------------------------------------------------
+// A title gets thirteen logical CPUs (0 to 12, two to a core). The thread that presents the
+// frames is the one that limits the frame rate, so it gets the first core to itself and every
+// other thread gets all the rest. The file "sharedcore" in the data folder turns this off.
+extern "C" int32_t scePthreadGetaffinity(pthread_t thread, uint64_t* mask);
+extern "C" int32_t scePthreadSetaffinity(pthread_t thread, uint64_t mask);
+extern "C" int32_t sceKernelGetCurrentCpu(void);
+
+namespace {
+
+struct Cores {
+    uint64_t all = 0, main = 0, others = 0;  // main == 0: nothing is placed
+};
+
+// Read by the first thread that asks, before any thread has been narrowed.
+const Cores& cores() {
+    static const Cores c = [] {
+        Cores r;
+        if (scePthreadGetaffinity(pthread_self(), &r.all) != 0 || __builtin_popcountll(r.all) < 4) {
+            log("cores: the title's CPUs cannot be read (mask 0x%llx); threads left where they are",
+                static_cast<unsigned long long>(r.all));
+            return r;
+        }
+        if (access("/app0/data/sharedcore", F_OK) == 0) {
+            log("cores: %d CPUs (mask 0x%llx), shared by all threads (sharedcore)", __builtin_popcountll(r.all),
+                static_cast<unsigned long long>(r.all));
+            return r;
+        }
+        uint64_t rest = r.all;
+        for (int i = 0; i < 2; ++i) rest &= rest - 1;  // without the two lowest: one core's pair
+        r.main = r.all & ~rest;
+        r.others = rest;
+        log("cores: %d CPUs (mask 0x%llx); frame thread on 0x%llx, other threads on 0x%llx", __builtin_popcountll(r.all),
+            static_cast<unsigned long long>(r.all), static_cast<unsigned long long>(r.main),
+            static_cast<unsigned long long>(r.others));
+        return r;
+    }();
+    return c;
+}
+
+// A new thread inherits its creator's CPUs, which may be the frame thread's one core.
+void place_other_thread() {
+    const Cores& c = cores();
+    if (c.main) scePthreadSetaffinity(pthread_self(), c.others);
+}
+
+}  // namespace
+
+// From the game's Present (platform/ps5/ps5_perf.cpp), every frame.
+extern "C" void dirt2_ps5_place_frame_thread() {
+    static thread_local bool placed = false;
+    if (placed) return;
+    placed = true;
+    const Cores& c = cores();
+    if (!c.main) return;
+    const int32_t rc = scePthreadSetaffinity(pthread_self(), c.main);
+    log("cores: frame thread placed (result 0x%08x), running on CPU %d", static_cast<unsigned>(rc), sceKernelGetCurrentCpu());
+}
+
 void profile_register_thread(uint32_t entry, uint32_t guest_id) {
+    place_other_thread();
     std::lock_guard lk(g_mu);
     for (Slot& slot : g_slots)
         if (!slot.used) {
@@ -228,6 +288,7 @@ void profile_register_thread(uint32_t entry, uint32_t guest_id) {
 // Called by the console's DXVK build when one of its threads names itself (util_env.cpp).
 extern "C" void dirt2_ps5_profile_thread(const char* name) {
     static std::atomic<uint32_t> next{1000};
+    place_other_thread();
     std::lock_guard lk(g_mu);
     const pthread_t self = pthread_self();
     for (Slot& slot : g_slots)

@@ -29,6 +29,10 @@
 
 #include <time.h>
 
+#include "perf_panel.h"
+
+extern "C" void dirt2_ps5_place_frame_thread();
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -236,6 +240,8 @@ extern "C" void dirt2_ps5_dxvk_stats(const uint64_t* values, int count) {
 
 // ext: buffers created, textures created, exposure waits, exposure wait ns, slow lookups (all cumulative).
 extern "C" void dirt2_ps5_perf_frame(double present_ms, const uint64_t* ext) {
+    dirt2_ps5_place_frame_thread();  // its own core (runtime/src/profiler_ps5.cpp)
+    pp_frame();  // the performance panel (L3+R3)
     static bool started = false;
     static Snap prev, cur, window_start;
     static std::vector<double> frames;

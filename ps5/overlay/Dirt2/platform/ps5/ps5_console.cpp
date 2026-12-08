@@ -2,6 +2,7 @@
 // No SDK header declares these calls; the declarations and the pad sample layout are the
 // ones mihawk-99/PS5_VulkanTemplate (ps5/src/platform.c) runs with.
 #include "ps5_console.h"
+#include "perf_panel.h"
 
 #include <chrono>
 #include <algorithm>
@@ -103,6 +104,8 @@ bool pad_read(Pad& pad) {
     }
     if (!g_connected) g_last = Pad{};
     pad = g_last;
+    // L3+R3 together switch the performance panel; neither click reaches the game while both are held.
+    if (pp_pad((pad.buttons & PAD_L3) != 0, (pad.buttons & PAD_R3) != 0)) pad.buttons &= ~uint32_t(PAD_L3 | PAD_R3);
     return g_connected;
 }
 

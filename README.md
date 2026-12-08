@@ -55,7 +55,9 @@ Your profile, settings and log are in `/data/homebrew/PPSA99777/data/` (`dirt2.l
 - DualSense: buttons, sticks, triggers and rumble. Menus show PlayStation button icons.
 - Creating a profile opens an on-screen keyboard: Cross types, L2 switches capitals,
   Triangle is space, Square deletes, R2 confirms, Circle cancels.
-- Options > Graphics > STATISTICS shows frame rate and frame-time graphs.
+- L3 + R3 (both sticks together), or Options > Graphics > STATISTICS, shows or hides the performance panel: frame
+  rate, frame time, CPU and GPU time and their graphs over the last 10 s. CPU is the game's presenting thread; GPU is the part of each frame in which DXVK's GPU queue had work. The row does not
+  follow what L3 + R3 does.
 - Quitting from the van or the pause menu closes the game cleanly.
 - The game outputs at the resolution you pick in the options (1440p works natively).
 
@@ -68,6 +70,7 @@ Optional switch files, empty files or one-line files in the `data/` folder:
 | `output` | output height: `1080`, `1440` or `2160` |
 | `bench` | log extra frame-time detail |
 | `nocomcache` | turn off the Direct3D pointer cache (on by default; for comparing speed) |
+| `sharedcore` | let all threads share all CPUs (by default the frame thread has a core to itself; for comparing speed) |
 | `profile` | write a CPU profile to the log; read it with `tools/profile-report.sh dirt2.log` |
 
 ## Known limits

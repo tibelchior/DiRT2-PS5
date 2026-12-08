@@ -9,6 +9,7 @@
 
 #include "../platform.h"
 #include "ps5_console.h"
+#include "perf_panel.h"
 #include "recomp/host.h"
 
 namespace platform {
@@ -39,20 +40,18 @@ void set_app_icon(const std::string&) {}  // the title folder carries its icon
 void cloud_saves_start(const std::string&) {}
 void cloud_saves_flush() {}
 
-// No MetalFX here, but the graphics menu's extra Off/On row (shims/frontend/menu_patch.cpp) is wanted:
-// on the console it switches DXVK's statistics display (frame rate, frame times, draw calls).
-namespace {
-std::atomic<bool> g_statistics{false};
-}
+// No MetalFX here, but the graphics menu's extra Off/On row (shims/frontend) is wanted: on the console it is the
+// STATISTICS row, which switches the performance panel (perf_panel.h; L3+R3 does the same).
 void metalfx_init() {}
 bool metalfx_supported() { return true; }
-bool metalfx_enabled() { return g_statistics.load(std::memory_order_relaxed); }
-void set_metalfx_enabled(bool on) { g_statistics.store(on, std::memory_order_relaxed); }
+bool metalfx_enabled() { return pp_visible() != 0; }
+void set_metalfx_enabled(bool on) { pp_show(on); }
 
 }  // namespace platform
 
-// DXVK (the console build's swapchain blitter) asks this every frame.
-extern "C" bool dirt2_ps5_hud_enabled() { return platform::metalfx_enabled(); }
+// DXVK (the console build's swapchain blitter) asks this every frame: its own statistics are never shown, the
+// performance panel took their place. Its overlay still draws the on-screen keyboard.
+extern "C" bool dirt2_ps5_hud_enabled() { return false; }
 
 // DXVK's overlay (the console build) draws the keyboard from these.
 extern "C" bool dirt2_ps5_keyboard_active() { return ps5::keyboard_active(); }

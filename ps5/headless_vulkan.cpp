@@ -45,3 +45,9 @@ extern "C" void dirt2_ps5_set_output(uint32_t, uint32_t) {}
 // The payload build has no frame report (platform/ps5/ps5_perf.cpp is the title's).
 extern "C" void dirt2_ps5_perf_frame(double, const uint64_t*) {}
 extern "C" void dirt2_ps5_dxvk_stats(const uint64_t*, int) {}
+
+// The performance panel is the installed title's (platform/ps5/ps5_vulkan.cpp).
+extern "C" void pp_show(int) {}
+extern "C" int pp_visible() { return 0; }
+extern "C" void dirt2_ps5_panel_frame() {}
+extern "C" void dirt2_ps5_panel_present(uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
