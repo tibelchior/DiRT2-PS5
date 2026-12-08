@@ -1,0 +1,65 @@
+diff --git a/shims/com/bridge_core.h b/shims/com/bridge_core.h
+index 179c1b5..f3368f6 100644
+--- a/shims/com/bridge_core.h
++++ b/shims/com/bridge_core.h
+@@ -83,6 +83,14 @@ uint32_t guest_vtable(const VTableDesc& d) {
+     return vt;
+ }
+ 
++// A live proxy carries its host object in its own last eight bytes (a proxy is 16 bytes: vtable,
++// magic, host), so a Direct3D call finds its object with one load: no lock, no hash, no per-thread
++// cache. A frame makes tens of thousands of these lookups. Zero once the proxy is retired.
++inline uint64_t* proxy_host_slot(uint32_t guest) { return reinterpret_cast<uint64_t*>(rt::host_ptr(guest + 8)); }
++inline void publish_proxy_host(uint32_t guest, IUnknown* host) {
++    __atomic_store_n(proxy_host_slot(guest), uint64_t(reinterpret_cast<uintptr_t>(host)), __ATOMIC_RELEASE);
++}
++
+ uint32_t wrap_with(IUnknown* host, const VTableDesc& d) {
+     if (!host) return 0;
+     std::lock_guard lk(g_mu);
+@@ -102,6 +110,7 @@ uint32_t wrap_with(IUnknown* host, const VTableDesc& d) {
+         if (logged++ < 20)
+             rt::log("%s: host %p reused: %s proxy 0x%08X retired for a new %s", kBridge, static_cast<void*>(host),
+                     old->second.desc->name, it->second, d.name);
++        publish_proxy_host(old->first, nullptr);
+         g_by_guest.erase(old);
+         g_by_host.erase(it);
+         g_proxy_generation.fetch_add(1, std::memory_order_release);
+@@ -111,22 +120,24 @@ uint32_t wrap_with(IUnknown* host, const VTableDesc& d) {
+     wr32(p + 4, kProxyMagic);
+     g_by_guest[p] = Entry{host, &d};
+     g_by_host[host] = p;
++    publish_proxy_host(p, host);
+     return p;
+ }
+ 
+ IUnknown* to_host(uint32_t guest) {
+     if (!guest) return nullptr;
+-    static const bool cache_enabled = [] { const char* e = std::getenv("DIRT2_COM_CACHE"); return e && e[0] == '1'; }();
+-    static thread_local ProxyLookupCache<IUnknown*> cache;
+-    if (cache_enabled)
+-        if (auto* host = cache.find(guest, g_proxy_generation.load(std::memory_order_acquire))) return host;
++    // DIRT2_COM_CACHE=1 (the console's default; the "nocomcache" file leaves it unset) takes the
++    // pointer from the proxy; without it every call goes through the table, for comparison.
++    static const bool direct = [] { const char* e = std::getenv("DIRT2_COM_CACHE"); return e && e[0] == '1'; }();
++    if (direct && rd32(guest + 4) == kProxyMagic)
++        if (const uint64_t host = __atomic_load_n(proxy_host_slot(guest), __ATOMIC_ACQUIRE))
++            return reinterpret_cast<IUnknown*>(static_cast<uintptr_t>(host));
+     std::lock_guard lk(g_mu);
+     auto it = g_by_guest.find(guest);
+     if (it == g_by_guest.end()) {
+         rt::log("%s: unknown proxy 0x%08X", kBridge, guest);
+         return nullptr;
+     }
+-    if (cache_enabled) cache.put(guest, g_proxy_generation.load(std::memory_order_relaxed), it->second.host);
+     return it->second.host;
+ }
+ 
+@@ -134,6 +145,7 @@ void forget(uint32_t guest) {
+     std::lock_guard lk(g_mu);
+     auto it = g_by_guest.find(guest);
+     if (it == g_by_guest.end()) return;
++    publish_proxy_host(guest, nullptr);
+     g_by_host.erase(it->second.host);
+     g_by_guest.erase(it);
+     g_proxy_generation.fetch_add(1, std::memory_order_release);

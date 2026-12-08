@@ -34,6 +34,7 @@ for a in "$@"; do
 done
 GEN=$OBJ/gen OUT=$ELFDIR/dirt2-headless.elf
 export GEN_OPT=-O2
+source "$SPIKE/pgo_flags.sh"
 if [ $SMALL = 1 ]; then GEN=$OBJ/gen-small OUT=$ELFDIR/dirt2-headless-small.elf GEN_OPT=-Oz; fi
 VK=${PS5_VULKAN_DIR:-/build/PS5_Vulkan}
 RADV=$VK/.deps/native/radv-release
@@ -52,7 +53,7 @@ if [ $REGEN = 1 ] || [ -z "$(ls "$GEN" | grep '\.o$' | head -1)" ]; then
     ! grep -q FAIL "$LOG/gen_fail.txt" || { echo "generated sources failed, see $LOG/gen_fail.txt" >&2; exit 1; }
 fi
 
-COMMON=(-std=gnu++20 -O2 -g -DNDEBUG -Wall -Wno-unused-parameter -Wno-unused-function)
+COMMON=(-std=gnu++20 -O2 -g -DNDEBUG -Wall -Wno-unused-parameter -Wno-unused-function $PGO_CFLAGS)
 DX=(-isystem "$DXVK_SRC/include/native/directx" -isystem "$DXVK_SRC/include/native/windows")
 rm -f "$LOG"/*.failed
 compile() {  # object-name source flags...   (may run in the background: failure is a marker file)
@@ -90,17 +91,30 @@ compile ps5_platform platform/ps5/ps5_platform.cpp -Iruntime/include
 if [ $TITLE = 1 ]; then
     compile ps5_vulkan platform/ps5/ps5_vulkan.cpp -Iruntime/include -I"$RADV/include"
     compile ps5_console platform/ps5/ps5_console.cpp -Iruntime/include
-    compile ps5_perf platform/ps5/ps5_perf.cpp -Iruntime/include
+    compile ps5_perf platform/ps5/ps5_perf.cpp -Iruntime/include $([ "${PGO:-}" != record ] || echo -DDIRT2_PGO_RECORD)
     VULKAN_OBJ="$OBJ/ps5_vulkan.o $OBJ/ps5_console.o $OBJ/ps5_perf.o"
 else
     compile headless_vulkan "$SPIKE/headless_vulkan.cpp"
     VULKAN_OBJ=$OBJ/headless_vulkan.o
 fi
 "$PS5_PAYLOAD_SDK/bin/prospero-clang" -O2 -c "$SPIKE/ps5_link_compat.c" -o "$OBJ/ps5_link_compat.o" || : > "$LOG/ps5_link_compat.failed"
+# The recording build: the writer (not instrumented itself) and clang's profile runtime. The
+# PS5 target asks the linker for a runtime of Sony's naming: --no-dependent-libraries.
+PGO_OBJ= PGO_LIB= PGO_LINK=
+if [ "${PGO:-}" = record ]; then
+    "$CXX" -std=gnu++20 -O2 -Iruntime/include -c "$SPIKE/pgo_record.cpp" -o "$OBJ/pgo_record.o" \
+        > "$LOG/pgo_record.log" 2>&1 || : > "$LOG/pgo_record.failed"
+    PGO_OBJ=$OBJ/pgo_record.o PGO_LINK="--no-dependent-libraries --wrap=__llvm_write_binary_ids"
+    PGO_LIB=$(ls "$(dirname "$VK")"/crt-x86/usr/lib/clang/*/lib/x86_64*/libclang_rt.profile.a \
+        /usr/lib/clang/*/lib/x86_64*/libclang_rt.profile*.a 2> /dev/null | head -1) || true
+    [ -n "$PGO_LIB" ] || { echo "no x86-64 libclang_rt.profile.a found" >&2; exit 1; }
+    python3 "$SPIKE/pgo_runtime.py" "$PGO_LIB" "$OBJ/libclang_rt.profile.a"
+    PGO_LIB=$OBJ/libclang_rt.profile.a
+fi
 [ -z "$(ls "$LOG"/*.failed 2>/dev/null)" ] || { echo "compile errors: see $LOG" >&2; exit 1; }
 
 ls "$GEN"/*.o "$OBJ"/runtime/*.o "$OBJ"/shims/*.o "$OBJ/sdl_main.o" "$OBJ/ps5_platform.o" $VULKAN_OBJ \
-    "$OBJ/ps5_link_compat.o" | sed 's/.*/"&"/' > "$OBJ/objects.rsp"
+    "$OBJ/ps5_link_compat.o" $PGO_OBJ | sed 's/.*/"&"/' > "$OBJ/objects.rsp"
 LIBS=("$DXVK_LIB" "$DEPS/lib/libopenal.a" "$DEPS/lib/libSDL3.a"
     "$DEPS/lib/libavformat.a" "$DEPS/lib/libavcodec.a" "$DEPS/lib/libavutil.a"
     "$DEPS/lib/libvorbisfile.a" "$DEPS/lib/libvorbis.a" "$DEPS/lib/libogg.a")
@@ -165,12 +179,12 @@ printf '};\n' >> "$work/compat-local.map"
 source "$VK/tools/radv-link.sh"
 radv_link_recipe "$VK" "$SDK" "$RADV/lib/libvulkan_radeon.ps5.a" || exit 2
 "$SDK/bin/prospero-lld" "${radv_linker_script[@]}" --eh-frame-hdr "${radv_link_flags[@]}" \
-    --wrap=fread --wrap=ftell --wrap=pthread_mutex_lock \
+    --wrap=fread --wrap=ftell --wrap=pthread_mutex_lock $PGO_LINK \
     --version-script "$native/app-symbols.map" --version-script "$work/compat-local.map" --exclude-libs=ALL \
     -e _start -o "$work/llvm-pie.elf" \
     "$work/app_crt.o" "$work/_setjmp.o" "$work/ps5_title_compat.o" @"$OBJ/objects.rsp" "${LIBS[@]}" \
     "$work/stubs/libSceAgc.so" "$work/stubs/libSceAgcDriver.so" \
-    "${radv_link_inputs[@]}" \
+    "${radv_link_inputs[@]}" $PGO_LIB \
     --as-needed "$SDK"/target/lib/*.so > "$LOG/link-title.log" 2>&1 ||
     { echo "title link failed: see $LOG/link-title.log" >&2; exit 1; }
 check_relocations "$work/llvm-pie.elf"

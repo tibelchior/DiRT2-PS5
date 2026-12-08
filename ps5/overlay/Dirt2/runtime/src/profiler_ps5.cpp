@@ -26,10 +26,12 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -42,6 +44,7 @@ namespace rt {
 namespace {
 
 constexpr int kStack = 8;  // return addresses kept per sample
+constexpr int kChain = 4;  // callers kept per waiting sample, from the frame pointers
 
 struct Slot {
     pthread_t thread{};
@@ -61,6 +64,7 @@ struct Sample {
     uintptr_t pc = 0;
     uintptr_t stack[kStack] = {};
     int depth = 0;
+    uintptr_t chain[kChain] = {};
     int64_t cpu_ns = 0;  // the thread's processor time so far
     uintptr_t hi = 0;    // set before the signal: the limit for reading the stack
 };
@@ -94,6 +98,18 @@ void on_signal(int, siginfo_t*, void* context) {
         if (in_title(sp[i])) g_sample.stack[depth++] = sp[i];
     }
     g_sample.depth = depth;
+    // The scan above can pick up an address left on the stack by an earlier call. The chain of
+    // saved frame pointers gives the callers that are really waiting.
+    uintptr_t fp = uc->uc_mcontext.mc_rbp;
+    int n = 0;
+    for (int i = 0; i < 24 && n < kChain; ++i) {
+        if ((fp & 7) || fp < reinterpret_cast<uintptr_t>(sp) || fp + 16 > hi) break;
+        const auto* frame = reinterpret_cast<const uintptr_t*>(fp);
+        if (in_title(frame[1])) g_sample.chain[n++] = frame[1];
+        if (frame[0] <= fp) break;
+        fp = frame[0];
+    }
+    while (n < kChain) g_sample.chain[n++] = 0;
     g_sample.cpu_ns = clock_ns(CLOCK_THREAD_CPUTIME_ID);
     g_sample.done.store(1, std::memory_order_release);
 }
@@ -121,6 +137,7 @@ void* run(void*) {
         size_t operator()(const Key& k) const { return k.block * 31 + k.id * 2 + k.waiting; }
     };
     std::unordered_map<Key, uint32_t, Hash> counts;
+    std::map<std::pair<uint32_t, std::array<uintptr_t, kChain>>, uint32_t> chains;  // waiting samples
     std::unordered_map<uint32_t, uint32_t> totals, entries;
     std::unordered_map<uint32_t, std::string> names;
     std::unordered_map<uint32_t, int64_t> cpu_first, cpu_last;  // per guest thread, this period
@@ -149,6 +166,11 @@ void* run(void*) {
                 const uintptr_t at = waiting ? (g_sample.depth ? g_sample.stack[0] : 0) : g_sample.pc;
                 ++counts[Key{slot.id, at & ~uintptr_t(63), waiting}];
                 ++totals[slot.id];
+                if (waiting) {
+                    std::array<uintptr_t, kChain> chain;
+                    std::copy(g_sample.chain, g_sample.chain + kChain, chain.begin());
+                    ++chains[{slot.id, chain}];
+                }
                 cpu_first.try_emplace(slot.id, g_sample.cpu_ns);
                 cpu_last[slot.id] = g_sample.cpu_ns;
                 entries[slot.id] = slot.entry;
@@ -207,6 +229,17 @@ void* run(void*) {
                     100.0 * count / total, key.waiting ? "wait" : "code", reinterpret_cast<void*>(key.block));
             }
         }
+        std::vector<std::pair<uint32_t, const decltype(chains)::value_type*>> ordered;
+        for (const auto& chain : chains) ordered.push_back({chain.second, &chain});
+        std::sort(ordered.begin(), ordered.end(), [](auto& a, auto& b) { return a.first > b.first; });
+        std::unordered_map<uint32_t, int> chains_shown;
+        for (const auto& [count, chain] : ordered) {
+            const auto& [id, at] = chain->first;
+            if (count * 50 < totals[id] || chains_shown[id]++ >= 6) continue;
+            log("prof-from: tid %u %5.1f%% %p %p %p %p", id, 100.0 * count / totals[id], reinterpret_cast<void*>(at[0]),
+                reinterpret_cast<void*>(at[1]), reinterpret_cast<void*>(at[2]), reinterpret_cast<void*>(at[3]));
+        }
+        chains.clear();
         counts.clear();
         totals.clear();
         unanswered = 0;
