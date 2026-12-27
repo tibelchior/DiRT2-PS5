@@ -13,7 +13,7 @@ recompiles your `dirt2_game.exe` on your own computer and packages the result as
   firmware 11.20 with ShadowMountPlus), and FTP access to the console.
 - A computer with **Docker** (macOS, Linux, or Windows with WSL2), about **60 GB** free disk space
   and 16 GB of memory. Apple silicon and x86-64 both work.
-- **Colin McRae: DiRT 2**, PC version **1.1** (Steam). Install the game on your computer and copy everything. It is the folder that holds `dirt2_game.exe`. I used a different version, as I had only the original DVD release. So when you run XITRIX's code, if you don't have the Steam 1.1v, you will need to tell AI to ignore the SHA-256 check. Everything else works as expected.
+- **Colin McRae: DiRT 2**, PC version **1.1** (Steam). Install the game on your computer and copy everything. It is the folder that holds `dirt2_game.exe`. I used a different version, as I had only the original DVD release. So when you run XITRIX's code, if you don't have the Steam 1.1v, you will need to tell AI to ignore the SHA-256 check. Everything else works as expected. The `dirt2_game.exe` in the game folder from the [r/abandonware DiRT download post](https://www.reddit.com/r/abandonware/comments/13ipi6n/dirt_series_download_links/) is the file this port is pinned to (SHA-256 `0e1e3a51…`), and the port was tested with it.
 - You should be able to play the game without a disc on your PC - meaning that you have to fix the GFWL problem and disc check before copying to the PS5
 
 ## Build
@@ -87,7 +87,7 @@ Record again after changing the sources: changed functions are built without the
 
 ## Known limits
 
-- Races run at about 45 to 60 fps: the busiest scenes drop below 60 because the game's main thread
+- Races run at about 50 to 60 fps: the busiest scenes still drop below 60 because the game's main thread
   is the limit, not the GPU.
 - Without the shader cache, the first races stutter while shaders compile.
 - No system keyboard (the console does not let titles use it); the on-screen keyboard is our own.
@@ -95,14 +95,14 @@ Record again after changing the sources: changed functions are built without the
 ## Packaging a release
 
 ```bash
-tools/package-release.sh 1.0.0
+tools/package-release.sh 2.0.0
 ```
 
-writes `dist/DiRT2-PS5-v1.0.0.zip` (the port kit: sources and scripts only) and, when the three
-cache files are in `cache/`, `dist/DiRT2-PS5-shader-cache-v1.0.0.zip`.
+writes `dist/DiRT2-PS5-v2.0.0.zip` (the port kit: sources and scripts only) and, when the three
+cache files are in `cache/`, `dist/DiRT2-PS5-shader-cache-v2.0.0.zip`.
 
 ```bash
-tools/package-private.sh 1.0.0
+tools/package-private.sh 2.0.0
 ```
 
 zips your built title without the game files, for your own use. **Do not share it:** its
